@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fuji Drive — Karting Club</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83c8ed;font-family:Arial,sans-serif}
+#game{display:block;width:100%;height:100%}
+#hud,#panel,#help,#loading{position:fixed;z-index:5;color:#fff;background:#10283ddd;border-radius:12px}
+#hud{top:12px;left:12px;padding:12px 15px;line-height:1.55;font-size:14px;min-width:220px}
+#panel{top:12px;right:12px;width:205px;padding:12px}
+#panel.closed{display:none}
+#settings{position:fixed;right:12px;top:12px;z-index:6;border:0;border-radius:10px;padding:10px 13px;background:#10283d;color:white;font-size:17px;cursor:pointer}
+#panel{top:60px}
+label{display:block;font-size:12px;margin-top:9px}
+select,button{width:100%;padding:8px;margin-top:4px;border:0;border-radius:7px}
+#help{bottom:12px;left:50%;transform:translateX(-50%);padding:9px 14px;font-size:13px;text-align:center;white-space:nowrap}
+#loading{left:50%;top:50%;transform:translate(-50%,-50%);padding:18px 22px;text-align:center;min-width:240px}
+#bar{height:7px;background:#ffffff55;border-radius:9px;margin-top:10px;overflow:hidden}
+#fill{height:100%;width:0;background:#65d6ff}
+#err{color:#ffd2d2;font-size:12px;max-width:340px}
+</style></head><body>
+<canvas id="game"></canvas>
+<div id="hud"><b>FUJI DRIVE — KARTING CLUB JP</b><br><span id="speed">0 km/h</span><br>W accelerate · S brake/reverse<br>A turn left · D turn right<br><span id="status">Loading track and cars…</span></div>
+<button id="settings">⚙</button>
+<div id="panel" class="closed"><b>SETTINGS</b><label>Car</label><select id="car"><option value="nissan">Nissan Silvia 180SX</option><option value="bugatti">Bugatti Bolide</option></select><label>Camera</label><select id="cam"><option value="follow">Follow camera</option><option value="far">Far chase camera</option><option value="hood">Hood camera</option></select><label>Weather</label><select id="weather"><option value="clear">Clear</option><option value="cloud">Cloudy</option><option value="night">Night</option></select><button id="reset">Reset car</button></div>
+<div id="help">WASD to drive · Press C to switch camera · R to reset</div>
+<div id="loading"><b>FUJI DRIVE</b><div id="loadmsg">Loading Karting Club model…</div><div id="bar"><div id="fill"></div></div><div id="err"></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+const canvas=document.querySelector('#game'), loading=document.querySelector('#loading'), fill=document.querySelector('#fill'), msg=document.querySelector('#loadmsg'), err=document.querySelector('#err');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5)); renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.shadowMap.enabled=false;
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x83c8ed); scene.fog=new THREE.Fog(0x83c8ed,450,1300);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,3000);
+scene.add(new THREE.HemisphereLight(0xdff4ff,0x52614b,2.0));
+const sun=new THREE.DirectionalLight(0xfff1d5,2.0); sun.position.set(-100,180,100); scene.add(sun);
+const loader=new GLTFLoader();
+let track=null, car=null, activeCar='nissan', speed=0, heading=0, camMode='follow';
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='c')cycleCam();if(e.key.toLowerCase()==='r')resetCar();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function progress(label,p){msg.textContent=label;fill.style.width=(p*100)+'%';}
+function loadGLB(url,label,p){return new Promise((resolve,reject)=>loader.load(url,g=>resolve(g),xhr=>{if(xhr.total)progress(label,p+(xhr.loaded/xhr.total)*.25)},reject));}
+function boxCenter(obj){obj.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(obj);const c=b.getCenter(new THREE.Vector3());return {b,c,size:b.getSize(new THREE.Vector3())};}
+function normalizeCar(root){const {b,c,size}=boxCenter(root);root.position.sub(c);root.scale.setScalar(4.6/Math.max(size.x,size.z));root.position.y=0.05;}
+function resetCar(){if(!car)return;car.position.set(0,0.25,0);heading=0;speed=0;}
+async function boot(){
+ try{
+  progress('Loading Karting Club track (large model)…',0.03);
+  const tg=await loadGLB('./karting_club.glb','Loading Karting Club track…',0.03);
+  track=tg.scene; const {b,c,size}=boxCenter(track);
+  const sc=360/Math.max(size.x,size.z); track.scale.setScalar(sc);
+  track.position.set(-c.x*sc,-b.min.y*sc-0.5,-c.z*sc); scene.add(track);
+  progress('Loading Nissan Silvia…',0.40);
+  const ng=await loadGLB('./nissan_silvia.glb','Loading Nissan Silvia…',0.40);
+  const nissan=ng.scene; normalizeCar(nissan); nissan.visible=true;
+  progress('Loading Bugatti Bolide…',0.68);
+  const bg=await loadGLB('./bugatti_bolide.glb','Loading Bugatti Bolide…',0.68);
+  const bugatti=bg.scene; normalizeCar(bugatti); bugatti.visible=false;
+  car=new THREE.Group(); car.add(nissan); car.add(bugatti); car.userData.cars={nissan,bugatti}; scene.add(car);
+  document.querySelector('#status').textContent='Ready · Karting Club loaded';
+  progress('Ready!',1); setTimeout(()=>loading.style.display='none',500);
+  updateCar();
+ }catch(e){console.error(e);err.textContent='Could not load a model. Keep all 4 files in the same folder and open the HTML again. '+(e.message||e);msg.textContent='Loading failed';}
+}
+function updateCar(){if(!car)return;const cars=car.userData.cars;cars.nissan.visible=activeCar==='nissan';cars.bugatti.visible=activeCar==='bugatti';resetCar();}
+document.querySelector('#settings').onclick=()=>document.querySelector('#panel').classList.toggle('closed');
+document.querySelector('#car').onchange=e=>{activeCar=e.target.value;updateCar();};
+document.querySelector('#cam').onchange=e=>camMode=e.target.value;
+document.querySelector('#reset').onclick=resetCar;
+function cycleCam(){const opts=['follow','far','hood'];camMode=opts[(opts.indexOf(camMode)+1)%opts.length];document.querySelector('#cam').value=camMode;}
+document.querySelector('#weather').onchange=e=>{const v=e.target.value;if(v==='night'){scene.background.set(0x101b35);scene.fog.color.set(0x101b35);sun.intensity=.35;}else if(v==='cloud'){scene.background.set(0x9aaebc);scene.fog.color.set(0x9aaebc);sun.intensity=1.0;}else{scene.background.set(0x83c8ed);scene.fog.color.set(0x83c8ed);sun.intensity=2.0;}};
+const clock=new THREE.Clock();
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);
+ if(car){
+  if(keys.w)speed=Math.min(speed+34*dt,72);else if(keys.s)speed=Math.max(speed-55*dt,-18);else speed*=Math.pow(.985,dt*60);
+  if(Math.abs(speed)>.4){const steer=(keys.a?1:0)-(keys.d?1:0);heading+=steer*dt*(1.45*Math.min(Math.abs(speed)/12,1.6))*Math.sign(speed); }
+  car.rotation.y=heading;car.position.x+=Math.sin(heading)*speed*dt;car.position.z+=Math.cos(heading)*speed*dt;
+  document.querySelector('#speed').textContent=Math.round(Math.abs(speed)*3.6)+' km/h';
+  let target,look;
+  if(camMode==='hood'){target=new THREE.Vector3(car.position.x+Math.sin(heading)*1.5,1.4,car.position.z+Math.cos(heading)*1.5);look=new THREE.Vector3(car.position.x+Math.sin(heading)*20,1,car.position.z+Math.cos(heading)*20);}
+  else {const dist=camMode==='far'?18:10;target=new THREE.Vector3(car.position.x-Math.sin(heading)*dist,dist*.55,car.position.z-Math.cos(heading)*dist);look=car.position.clone().add(new THREE.Vector3(Math.sin(heading)*5,0,Math.cos(heading)*5));}
+  camera.position.lerp(target,1-Math.pow(.001,dt));camera.lookAt(look);
+ }
+ renderer.render(scene,camera);
+}
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+boot();animate();
+</script></body></html>
